@@ -1,4 +1,7 @@
-import { GoogleGenAI, Type, Schema } from '@google/genai';
+import type {
+  Schema,
+  Type as GeminiTypeEnum,
+} from '@google/genai' with { 'resolution-mode': 'import' };
 import { ApiError } from '../utils/errors';
 import { db } from '../config/firebase';
 import { QuestionType } from '../shared/scoring';
@@ -45,11 +48,11 @@ async function logAIUsage(params: {
   uid: string;
   provider: 'GEMINI' | 'OPENAI';
   feature:
-    | 'QUESTION_GEN'
-    | 'EXPLANATION'
-    | 'STUDY_ASSISTANT'
-    | 'PERFORMANCE_ANALYSIS'
-    | 'PROCTORING_SUMMARY';
+  | 'QUESTION_GEN'
+  | 'EXPLANATION'
+  | 'STUDY_ASSISTANT'
+  | 'PERFORMANCE_ANALYSIS'
+  | 'PROCTORING_SUMMARY';
   model: string;
   promptTokens: number;
   completionTokens: number;
@@ -121,12 +124,14 @@ async function generateGeminiJson<T>(params: {
   model: string;
   systemInstruction: string;
   prompt: string;
-  responseSchema: Schema;
+  buildResponseSchema: (Type: typeof GeminiTypeEnum) => Schema;
   temperature?: number;
   maxRetries?: number;
   parse: (raw: unknown) => T;
 }): Promise<{ data: T; promptTokens: number; completionTokens: number; modelUsed: string }> {
+  const { GoogleGenAI, Type } = await import('@google/genai');
   const ai = new GoogleGenAI({ apiKey: params.geminiApiKey.trim() });
+  const responseSchema = params.buildResponseSchema(Type);
   const modelUsed = resolveGeminiModel(params.model);
   const attempts = Math.max(1, params.maxRetries ?? 2);
   let lastError: unknown;
@@ -139,7 +144,7 @@ async function generateGeminiJson<T>(params: {
         config: {
           systemInstruction: params.systemInstruction,
           responseMimeType: 'application/json',
-          responseSchema: params.responseSchema,
+          responseSchema,
           temperature: Math.max(0.1, (params.temperature ?? 0.35) - (attempt - 1) * 0.1),
         },
       });
@@ -169,7 +174,7 @@ async function generateGeminiJson<T>(params: {
   );
 }
 
-const QUESTION_BATCH_SCHEMA: Schema = {
+const buildQuestionBatchSchema = (Type: typeof GeminiTypeEnum): Schema => ({
   type: Type.OBJECT,
   required: ['questions'],
   properties: {
@@ -237,7 +242,7 @@ const QUESTION_BATCH_SCHEMA: Schema = {
       },
     },
   },
-};
+});
 
 export async function generateStructuredQuestions(params: {
   geminiApiKey?: string;
@@ -292,7 +297,7 @@ Return valid JSON matching the schema.`;
       model: params.model,
       systemInstruction,
       prompt,
-      responseSchema: QUESTION_BATCH_SCHEMA,
+      buildResponseSchema: buildQuestionBatchSchema,
       temperature: 0.4,
       maxRetries: 2,
       parse: (raw) => GeneratedQuestionBatchSchema.parse(raw),
@@ -360,7 +365,7 @@ Return valid JSON matching the schema.`;
   };
 }
 
-const EXPLANATION_SCHEMA: Schema = {
+const buildExplanationSchema = (Type: typeof GeminiTypeEnum): Schema => ({
   type: Type.OBJECT,
   required: [
     'whyCorrect',
@@ -386,7 +391,7 @@ const EXPLANATION_SCHEMA: Schema = {
     examTips: { type: Type.ARRAY, items: { type: Type.STRING } },
     verificationNote: { type: Type.STRING },
   },
-};
+});
 
 export async function generateStructuredExplanation(params: {
   geminiApiKey?: string;
@@ -414,7 +419,7 @@ export async function generateStructuredExplanation(params: {
         correctOptionIds: params.correctOptionIds,
         studentSelectedIds: params.studentSelectedIds,
       }),
-      responseSchema: EXPLANATION_SCHEMA,
+      buildResponseSchema: buildExplanationSchema,
       temperature: 0.3,
       maxRetries: 2,
       parse: (raw) => ExplanationResponseSchema.parse(raw),
@@ -447,7 +452,7 @@ export async function generateStructuredExplanation(params: {
   });
 }
 
-const STUDY_ASSISTANT_SCHEMA: Schema = {
+const buildStudyAssistantSchema = (Type: typeof GeminiTypeEnum): Schema => ({
   type: Type.OBJECT,
   required: [
     'answer',
@@ -463,7 +468,7 @@ const STUDY_ASSISTANT_SCHEMA: Schema = {
     suggestedPracticeTopic: { type: Type.STRING },
     verificationDisclaimer: { type: Type.STRING },
   },
-};
+});
 
 export async function askStructuredStudyAssistant(params: {
   geminiApiKey?: string;
@@ -483,7 +488,7 @@ export async function askStructuredStudyAssistant(params: {
       model: params.model,
       systemInstruction: `You are RankUP AI Study Assistant for ${params.examName} covering subjects: ${params.subjects.join(', ')}. Answer in ${params.languageName}. Stay strictly within competitive exam academic syllabus. Never present uncertain claims as authoritative; note standard reference books (NCERT, Laxmikanth, etc.) in verificationDisclaimer.`,
       prompt: params.question,
-      responseSchema: STUDY_ASSISTANT_SCHEMA,
+      buildResponseSchema: buildStudyAssistantSchema,
       temperature: 0.35,
       maxRetries: 2,
       parse: (raw) => StudyAssistantResponseSchema.parse(raw),
@@ -513,7 +518,7 @@ export async function askStructuredStudyAssistant(params: {
   });
 }
 
-const PERFORMANCE_ANALYSIS_SCHEMA: Schema = {
+const buildPerformanceAnalysisSchema = (Type: typeof GeminiTypeEnum): Schema => ({
   type: Type.OBJECT,
   required: [
     'summary',
@@ -545,7 +550,7 @@ const PERFORMANCE_ANALYSIS_SCHEMA: Schema = {
       },
     },
   },
-};
+});
 
 export async function analyzeStudentPerformanceWithAI(params: {
   geminiApiKey?: string;
@@ -563,7 +568,7 @@ export async function analyzeStudentPerformanceWithAI(params: {
       model: params.model,
       systemInstruction: `You are an academic performance analyst for ${params.examName}. Analyze the student's quantitative exam metrics, identify weak subjects/topics, error patterns, recommended next practice difficulty (EASY, MEDIUM, or HARD), and a concrete actionable study plan.`,
       prompt: JSON.stringify(params.metricsSummary),
-      responseSchema: PERFORMANCE_ANALYSIS_SCHEMA,
+      buildResponseSchema: buildPerformanceAnalysisSchema,
       temperature: 0.3,
       maxRetries: 2,
       parse: (raw) => PerformanceAnalysisSchema.parse(raw),
@@ -591,7 +596,7 @@ export async function analyzeStudentPerformanceWithAI(params: {
   });
 }
 
-const PROCTORING_SUMMARY_SCHEMA: Schema = {
+const buildProctoringSummarySchema = (Type: typeof GeminiTypeEnum): Schema => ({
   type: Type.OBJECT,
   required: ['classification', 'summary', 'keyObservations', 'recommendedAction'],
   properties: {
@@ -603,7 +608,7 @@ const PROCTORING_SUMMARY_SCHEMA: Schema = {
     keyObservations: { type: Type.ARRAY, items: { type: Type.STRING } },
     recommendedAction: { type: Type.STRING },
   },
-};
+});
 
 export async function summarizeProctoringEventsWithAI(params: {
   geminiApiKey?: string;
@@ -627,7 +632,7 @@ export async function summarizeProctoringEventsWithAI(params: {
         totalIncidents: params.totalIncidents,
         incidentCounts: params.incidentCounts,
       }),
-      responseSchema: PROCTORING_SUMMARY_SCHEMA,
+      buildResponseSchema: buildProctoringSummarySchema,
       temperature: 0.2,
       maxRetries: 2,
       parse: (raw) => ProctoringSummarySchema.parse(raw),

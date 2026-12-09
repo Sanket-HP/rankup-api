@@ -7,9 +7,9 @@ import {
 
 const app = createApp();
 
-app.listen(env.port, () => {
+app.listen(env.port, '0.0.0.0', () => {
   console.log(
-    `[rankup-api] Listening on port ${env.port} (${env.nodeEnv}) | FirebaseAdmin=${isFirebaseAdminConfigured()}`
+    `[rankup-api] Listening on http://0.0.0.0:${env.port} (${env.nodeEnv}) | FirebaseAdmin=${isFirebaseAdminConfigured()}`
   );
   const issue = getFirebaseInitIssue();
   if (issue) {
